@@ -1,0 +1,13 @@
+[package]
+name = "walu"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal wallpaper color scheme generator"
+license = "MIT"
+repository = "https://github.com/esatbayhan/walu"
+keywords = ["wallpaper", "color-scheme", "palette", "ansi", "templates"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+fdeflate = "0.3"
+jpeg-decoder = { version = "0.3", default-features = false }
