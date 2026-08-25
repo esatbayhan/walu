@@ -21,6 +21,12 @@ struct Config {
     templates: Vec<TemplateMapping>,
 }
 
+enum ThemeMode {
+    Auto,
+    Light,
+    Dark,
+}
+
 const MAX_SAMPLES: usize = 40_000;
 
 const ANSI_DEFAULTS: [Rgb; 16] = [
@@ -318,8 +324,12 @@ fn hue_bucket(h: f32) -> usize {
     }
 }
 
-fn palette_hsv(pixels: &[Rgb]) -> Colors {
-    let dark_bg = is_dark_theme(pixels);
+fn palette_hsv(pixels: &[Rgb], theme_mode: ThemeMode) -> Colors {
+    let dark_bg = match theme_mode {
+        ThemeMode::Auto => is_dark_theme(pixels),
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+    };
 
     let mut buckets: [[f32; 4]; 6] = [[0.0; 4]; 6];
     let mut darks: Vec<Rgb> = Vec::new();
@@ -572,14 +582,14 @@ fn apply_templates(templates: &[TemplateMapping], colors: &Colors, wallpaper: &s
     Ok(())
 }
 
-fn run_pipeline(wallpaper: &Path, config: &Config) -> Result<(), String> {
+fn run_pipeline(wallpaper: &Path, config: &Config, theme_mode: ThemeMode) -> Result<(), String> {
     let pixels = load_image(wallpaper)?;
     let sampled = sample_pixels(&pixels);
     if sampled.is_empty() {
         return Err("No pixels extracted from image".into());
     }
 
-    let mut colors = palette_hsv(&sampled);
+    let mut colors = palette_hsv(&sampled, theme_mode);
     ensure_contrast(&mut colors);
 
     print!("{}", format_palette(&colors));
@@ -606,6 +616,9 @@ Arguments:
   wallpaper    Path to PNG or JPEG image
 
 Options:
+  --light            Force a palette with a light background
+  --dark             Force a palette with a dark background
+  --auto             Detect light/dark from the image (default)
   --dry              Print palette without applying templates
   -h, --help         Show this help
   -V, --version      Show version
@@ -616,13 +629,13 @@ Config:
     );
 }
 
-fn run_dry(wallpaper: &Path) -> Result<(), String> {
+fn run_dry(wallpaper: &Path, theme_mode: ThemeMode) -> Result<(), String> {
     let pixels = load_image(wallpaper)?;
     let sampled = sample_pixels(&pixels);
     if sampled.is_empty() {
         return Err("No pixels extracted from image".into());
     }
-    let mut colors = palette_hsv(&sampled);
+    let mut colors = palette_hsv(&sampled, theme_mode);
     ensure_contrast(&mut colors);
     print!("{}", format_palette(&colors));
     Ok(())
@@ -632,6 +645,7 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
 
     let mut dry = false;
+    let mut theme_mode: Option<ThemeMode> = None;
     let mut wallpaper_arg: Option<&str> = None;
 
     for arg in &args[1..] {
@@ -645,6 +659,24 @@ fn main() -> Result<(), String> {
                 return Ok(());
             }
             "--dry" => dry = true,
+            "--light" => {
+                if theme_mode.is_some() {
+                    return Err("Theme mode specified more than once".into());
+                }
+                theme_mode = Some(ThemeMode::Light);
+            }
+            "--dark" => {
+                if theme_mode.is_some() {
+                    return Err("Theme mode specified more than once".into());
+                }
+                theme_mode = Some(ThemeMode::Dark);
+            }
+            "--auto" => {
+                if theme_mode.is_some() {
+                    return Err("Theme mode specified more than once".into());
+                }
+                theme_mode = Some(ThemeMode::Auto);
+            }
             s if s.starts_with('-') => {
                 return Err(format!("Unknown option: {s}"));
             }
@@ -667,8 +699,10 @@ fn main() -> Result<(), String> {
         return Err(format!("File not found: {}", wallpaper_arg));
     }
 
+    let theme_mode = theme_mode.unwrap_or(ThemeMode::Auto);
+
     if dry {
-        return run_dry(wallpaper);
+        return run_dry(wallpaper, theme_mode);
     }
 
     let config_path = env::var("WALU_CONFIG").ok().map(PathBuf::from).unwrap_or_else(|| {
@@ -682,7 +716,7 @@ fn main() -> Result<(), String> {
         return Err(format!("Config not found: {}", config_path.display()));
     };
 
-    run_pipeline(wallpaper, &config)
+    run_pipeline(wallpaper, &config, theme_mode)
 }
 
 #[cfg(test)]
@@ -701,7 +735,7 @@ mod tests {
 
     #[test]
     fn palette_empty_pixels() {
-        let mut colors = palette_hsv(&[]);
+        let mut colors = palette_hsv(&[], ThemeMode::Auto);
         ensure_contrast(&mut colors);
         all_contrast_ok(&colors);
     }
@@ -709,7 +743,7 @@ mod tests {
     #[test]
     fn palette_uniform_dark_bg() {
         let pixels: Vec<Rgb> = (0..500).map(|_| [0x18, 0x18, 0x20]).collect();
-        let mut colors = palette_hsv(&pixels);
+        let mut colors = palette_hsv(&pixels, ThemeMode::Auto);
         ensure_contrast(&mut colors);
         all_contrast_ok(&colors);
     }
@@ -717,7 +751,7 @@ mod tests {
     #[test]
     fn palette_uniform_light_bg() {
         let pixels: Vec<Rgb> = (0..500).map(|_| [0xF4, 0xF0, 0xE8]).collect();
-        let mut colors = palette_hsv(&pixels);
+        let mut colors = palette_hsv(&pixels, ThemeMode::Auto);
         ensure_contrast(&mut colors);
         all_contrast_ok(&colors);
     }
@@ -738,7 +772,7 @@ mod tests {
                 pixels.push(h);
             }
         }
-        let mut colors = palette_hsv(&pixels);
+        let mut colors = palette_hsv(&pixels, ThemeMode::Auto);
         ensure_contrast(&mut colors);
         all_contrast_ok(&colors);
     }
@@ -746,12 +780,26 @@ mod tests {
     #[test]
     fn palette_dark_theme_swaps_bg_fg() {
         let pixels: Vec<Rgb> = (0..500).map(|_| [0x10, 0x10, 0x10]).collect();
-        let dark = palette_hsv(&pixels);
+        let dark = palette_hsv(&pixels, ThemeMode::Auto);
         assert!(relative_luminance(&dark.bg) < relative_luminance(&dark.fg));
         // light theme: uniform bright pixels → bg should be light, fg dark
         let bright: Vec<Rgb> = (0..500).map(|_| [0xF4, 0xF0, 0xE8]).collect();
-        let light = palette_hsv(&bright);
+        let light = palette_hsv(&bright, ThemeMode::Auto);
         assert!(relative_luminance(&light.bg) > relative_luminance(&light.fg));
+    }
+
+    #[test]
+    fn palette_forced_light_overrides_dark_image() {
+        let pixels: Vec<Rgb> = (0..500).map(|_| [0x10, 0x10, 0x10]).collect();
+        let light = palette_hsv(&pixels, ThemeMode::Light);
+        assert!(relative_luminance(&light.bg) > relative_luminance(&light.fg));
+    }
+
+    #[test]
+    fn palette_forced_dark_overrides_light_image() {
+        let pixels: Vec<Rgb> = (0..500).map(|_| [0xF4, 0xF0, 0xE8]).collect();
+        let dark = palette_hsv(&pixels, ThemeMode::Dark);
+        assert!(relative_luminance(&dark.bg) < relative_luminance(&dark.fg));
     }
 
     #[test]

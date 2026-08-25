@@ -14,6 +14,10 @@ cargo install walu
 # Preview palette without any config
 walu --dry ~/path/to/wallpaper.jpg
 
+# Override automatic light/dark detection when the intended mode is known
+walu --light --dry ~/path/to/light-wallpaper.jpg
+walu --dark --dry ~/path/to/dark-wallpaper.jpg
+
 # Set up config directory
 mkdir -p ~/.config/walu
 cp templates/foot.ini ~/.config/walu/
@@ -40,6 +44,9 @@ walu ~/path/to/wallpaper.jpg
 walu [OPTIONS] <wallpaper>
 
 Options:
+  --light         Force a palette with a light background
+  --dark          Force a palette with a dark background
+  --auto          Detect light/dark from the image (default)
   --dry           Print palette preview without applying templates
   -h, --help      Show help
   -V, --version   Show version
@@ -137,7 +144,7 @@ Inspired by [wallust](https://codeberg.org/explosion-mental/wallust), a more fea
 ## How it works
 
 1. Reads image (PNG or JPEG), samples up to 40k pixels
-2. Auto-detects dark/light theme from average luminance
+2. Auto-detects dark/light theme from average luminance, unless explicitly overridden
 3. Generates HSV-based palette with hue histogram
 4. Applies WCAG contrast checking on all colors
 5. Renders each template
